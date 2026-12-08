@@ -130,14 +130,14 @@ The database is built from the repo, not by hand. Every change is a file in `sup
 - **Vercel** builds every push. Production variables are `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, and Vite reads them at build time, so a redeploy is needed after changing them.
 - **Hosted Supabase:** database changes are pushed from the migrations with the Supabase CLI by the Tech Lead.
 - **Production** auto-deploys from `main` to <https://whosold-seven.vercel.app>. PR previews are protected and need a Vercel team login.
-- Release checklist, live smoke test, rollback, scheduled-resolution monitoring and incident handling are in the [operations runbook](docs/OPERATIONS.md).
+- Release checklist, live smoke test, rollback, round-resolution monitoring and incident handling are in the [operations runbook](docs/OPERATIONS.md).
 
 ## Checks and CI
 
 Run the same gate CI runs before pushing:
 
 ```bash
-npm run verify   # format:check → lint → typecheck → test:ci → build
+npm run verify   # format:check → lint → typecheck → test:ci → build → check:dist
 ```
 
 | Script                 | What it does                                                 |
@@ -170,18 +170,18 @@ Actions are pinned to commit SHAs, the workflow token is read-only, and stale ru
 
 ## Project documents
 
-| Document                                                         | What it covers                                                                                                                                               |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [PRD](docs/PRD.md)                                               | Product requirements                                                                                                                                         |
-| [Implementation plan](docs/IMPLEMENTATION_PLAN.md)               | Phases and MVP defaults                                                                                                                                      |
-| [Round UX contract](docs/round-ux-contract.md)                   | Double or Pass copy, privacy and timing                                                                                                                      |
-| [Test plan](docs/TEST_PLAN.md)                                   | What we test and how                                                                                                                                         |
-| [Operations runbook](docs/OPERATIONS.md)                         | Deploy, env, rollback, scheduled resolution, incidents                                                                                                       |
-| [`get_reveal` contract (proposed)](docs/contracts/get-reveal.md) | Reveal API shape                                                                                                                                             |
-| [Phase 10 discovery](docs/PHASE_10_DISCOVERY.md)                 | Group round history proposal                                                                                                                                 |
-| [Team](docs/TEAM.md)                                             | Roles and responsibilities                                                                                                                                   |
-| Delivery checklists                                              | [Mandla](docs/team/mandla-sikhosana.md), [Owethu](docs/team/owethu-jezile.md), [Malebo](docs/team/malebo-nkuna.md), [Ntokozo](docs/team/ntokozo-maselela.md) |
-| [Designs](docs/designs/README.md)                                | Stitch screens                                                                                                                                               |
+| Document                                              | What it covers                                                                                                                                               |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [PRD](docs/PRD.md)                                    | Product requirements                                                                                                                                         |
+| [Implementation plan](docs/IMPLEMENTATION_PLAN.md)    | Phases and MVP defaults                                                                                                                                      |
+| [Round UX contract](docs/round-ux-contract.md)        | Double or Pass copy, privacy and timing                                                                                                                      |
+| [Test plan](docs/TEST_PLAN.md)                        | What we test and how                                                                                                                                         |
+| [Operations runbook](docs/OPERATIONS.md)              | Deploy, env, rollback, round resolution, incidents                                                                                                           |
+| [`get_reveal` contract](docs/contracts/get-reveal.md) | Reveal API shape                                                                                                                                             |
+| [Phase 10 discovery](docs/PHASE_10_DISCOVERY.md)      | Group round history proposal                                                                                                                                 |
+| [Team](docs/TEAM.md)                                  | Roles and responsibilities                                                                                                                                   |
+| Delivery checklists                                   | [Mandla](docs/team/mandla-sikhosana.md), [Owethu](docs/team/owethu-jezile.md), [Malebo](docs/team/malebo-nkuna.md), [Ntokozo](docs/team/ntokozo-maselela.md) |
+| [Designs](docs/designs/README.md)                     | Stitch screens                                                                                                                                               |
 
 ## Team & roles
 

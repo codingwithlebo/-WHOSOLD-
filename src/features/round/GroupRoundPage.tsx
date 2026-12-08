@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
-import { formatRand } from '../../lib/money'
-import { formatSastDateTime } from './roundTime'
+import RevealPage from '../reveal/RevealPage'
 import RoundPage from './RoundPage'
 import {
   getGroupRound,
@@ -11,56 +10,6 @@ import {
   type GroupRound,
   type RoundReveal,
 } from './roundService'
-
-function outcomeCopy(outcome: RoundReveal['outcome']) {
-  if (outcome === 'doubled') return 'The fund doubled!'
-  if (outcome === 'lost') return 'The fund was lost.'
-  return 'The fund stayed intact.'
-}
-
-function memberResultCopy(result: RoundReveal['members'][number]['result']) {
-  if (result === 'doubled_and_won') return 'Doubled and won'
-  if (result === 'doubled_and_lost') return 'Doubled and lost'
-  return 'Passed'
-}
-
-function RoundRevealCard({ reveal }: { reveal: RoundReveal }) {
-  return (
-    <main className="mx-auto grid w-full max-w-2xl flex-1 content-start gap-5 px-4 py-8 sm:px-6">
-      <header>
-        <p className="eyebrow">ROUND RESULTS</p>
-        <h1 className="dashboard-title">{outcomeCopy(reveal.outcome)}</h1>
-      </header>
-      <section className="grid gap-3 rounded-2xl border border-[#a879e8]/40 bg-white/80 p-5">
-        <p>
-          Starting fund: <strong>{formatRand(reveal.startingFundCents)}</strong>
-        </p>
-        <p>
-          Final fund: <strong>{formatRand(reveal.finalFundCents)}</strong>
-        </p>
-        <p className="text-sm text-on-surface-muted">
-          Released {formatSastDateTime(reveal.releaseAt)} SAST.
-        </p>
-      </section>
-      <section aria-labelledby="round-results-heading">
-        <h2 className="text-xl font-extrabold" id="round-results-heading">
-          What happened
-        </h2>
-        <ul className="mt-3 grid gap-2">
-          {reveal.members.map((member, index) => (
-            <li
-              className="rounded-xl border bg-white/70 p-3"
-              key={`${member.displayName}-${index}`}
-            >
-              <strong>{member.displayName}</strong>
-              <span className="ml-2">{memberResultCopy(member.result)}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </main>
-  )
-}
 
 export default function GroupRoundPage() {
   const { groupId } = useParams<{ groupId: string }>()
@@ -97,6 +46,12 @@ export default function GroupRoundPage() {
       setLoading(false)
     }
   }, [groupId])
+
+  // If this device's clock is ahead of the server, the 10-second poll below
+  // picks up the release instead.
+  const handleReleaseDue = useCallback(() => {
+    void refreshRound()
+  }, [refreshRound])
 
   function retryRoundLoad() {
     setLoading(true)
@@ -162,7 +117,20 @@ export default function GroupRoundPage() {
     )
   }
 
-  if (reveal) return <RoundRevealCard reveal={reveal} />
+  if (reveal || round.status === 'closed') {
+    return (
+      <RevealPage
+        groupId={round.groupId}
+        groupName={round.groupName}
+        onReleaseDue={handleReleaseDue}
+        state={
+          reveal
+            ? { status: 'revealed', reveal }
+            : { status: 'waiting', releaseAt: round.releaseAt }
+        }
+      />
+    )
+  }
 
   return (
     <RoundPage

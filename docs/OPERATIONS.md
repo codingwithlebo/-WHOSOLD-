@@ -1,7 +1,7 @@
 # Operations and release runbook
 
 **Owner:** Ntokozo Maselela (DevOps/Release). **Database owner:** Mandla
-Sikhosana. **Last updated:** 20 November 2026.
+Sikhosana. **Last updated:** 8 December 2026.
 
 This is the single place for how WHOSOLD? is deployed, configured, monitored,
 released and rolled back. It never contains secrets: values live in Vercel,
@@ -19,7 +19,7 @@ Supabase and each developer's `.env.local` only.
   hosted under Malebo's Vercel account (`malebos-projects`); operated by
   Ntokozo. Anyone doing a rollback needs to be a member of that Vercel team.
   Production: <https://whosold-seven.vercel.app>.
-- **Hosted Supabase project** (schema, migrations, pg_cron, auth settings):
+- **Hosted Supabase project** (schema, migrations, auth settings):
   Mandla. Ntokozo is backup only when Mandla asks (#35).
 - **GitHub settings** (branch protection, Dependency graph): repo admin.
 
@@ -56,8 +56,8 @@ Rules:
 3. Merge to `main` → Vercel builds and promotes production automatically.
 4. Database changes: Mandla runs `supabase db push` **after** the migration PR
    merges (README "Hosted project"). Frontend that depends on a new RPC merges
-   only after that push, or ships behind an unregistered route (as the reveal
-   and history screens do).
+   only after that push, or ships behind an unregistered route (as the history
+   screen does).
 
 **Supabase Auth redirect URLs** (Mandla, Authentication → URL Configuration):
 the production URL as Site URL, plus `https://*-<vercel-team>.vercel.app/**`
@@ -73,11 +73,15 @@ Agreed assumptions the round, quiz and reveal features rely on:
    browser clock is used only to draw countdowns.
 2. **No server runtime on Vercel.** The frontend is a static build, with no
    serverless functions or Vercel cron. All timed work runs in Supabase.
-3. **pg_cron** runs `resolve_due_rounds()` every minute in the hosted project.
-   Expected lag between `closes_at` and resolution: ≤ 1 minute.
-4. **Fallback when cron is late or down:** `get_round_status` and `get_reveal`
-   call `resolve_round` when a round is due (implementation plan §11), so the
-   game still resolves on demand.
+3. **There is no scheduler.** Mandla's merged migration
+   (`20261120100000_round_gameplay.sql`) resolves a due round on the first
+   `get_group_round`, `get_round_status` or `get_reveal` request from a group
+   member at or after `release_at`. Nothing runs at `closes_at`; the next
+   request marks the round `closed`.
+4. **A round nobody opens stays unresolved.** That is harmless for the result,
+   which depends only on stored choices and quiz attempts. The group's wishlist
+   stays locked and no new round can start until a member opens the group or
+   round page, which resolves it.
 5. **Time zone:** stored in UTC, shown as SAST (`Africa/Johannesburg`, UTC+2,
    no daylight saving), so there are no DST edge cases.
 6. **Demo windows:** minimum 5-minute play window so a full round can be shown
@@ -87,66 +91,41 @@ Agreed assumptions the round, quiz and reveal features rely on:
    live app once (or restore the project in the dashboard) at least an hour
    before.
 
-Requests to Mandla (RPC schedule needs):
+Earlier requests to Mandla, against the merged contract:
 
-- [ ] `get_round_status` also returns `server_now timestamptz`, so the UI can
-      correct countdowns for a wrong device clock (`offset = server_now - Date.now()`).
-- [ ] Enable `pg_cron` in a migration (`create extension if not exists pg_cron`)
-      and schedule the job **in the same migration**, so `db push` is
-      repeatable and nothing is set up by hand in the dashboard.
-- [ ] Use a stable job name: `resolve-due-rounds`, schedule `* * * * *`.
-- [ ] `resolve_round` is idempotent and safe to call concurrently (row lock
-      with `for update`), because cron and the on-demand fallback can race.
+| Request                                    | Outcome                                                       |
+| ------------------------------------------ | ------------------------------------------------------------- |
+| pg_cron job `resolve-due-rounds`           | Dropped: on-request resolution replaced it                    |
+| `resolve_round` idempotent and race-safe   | Done: `for update` row lock, returns early if resolved        |
+| `server_now` in `get_round_status`         | Not included. A wrong device clock shifts the countdowns and which round controls the browser shows; server checks and results are unaffected |
 
-## 5. Scheduled resolution: monitoring and manual recovery (Phase 6)
+## 5. Round resolution: monitoring and manual recovery (Phase 6)
 
 Run these in the Supabase SQL editor (read-only checks are safe for anyone
 with dashboard access; recovery actions are Mandla's, or Ntokozo's when Mandla
 asks).
 
-**Is the job scheduled and active?**
+**Are any rounds past release but unresolved?**
 
 ```sql
-select jobid, jobname, schedule, active from cron.job
-where jobname = 'resolve-due-rounds';
+select id, group_id, release_at, status
+from public.rounds
+where status <> 'resolved' and release_at <= now()
+order by release_at;
 ```
 
-**Did it run recently, and did it succeed?**
-
-```sql
-select status, return_message, start_time, end_time
-from cron.job_run_details
-where jobid = (select jobid from cron.job where jobname = 'resolve-due-rounds')
-order by start_time desc
-limit 10;
-```
-
-Healthy: a `succeeded` row every minute.
-
-**Are any rounds overdue?** (closed more than 2 minutes ago, still unresolved)
-
-```sql
-select id, group_id, closes_at, release_at, status
-from rounds
-where status <> 'resolved' and closes_at < now() - interval '2 minutes';
-```
-
-Healthy: no rows.
+Rows here are normal if no member has opened the group since release. It is a
+fault only if a member opens the round page and the row is still listed.
 
 **Manual recovery**, in order:
 
-1. Resolve everything that is due (idempotent, safe to repeat):
-   `select resolve_due_rounds();`
-2. One stuck round: `select resolve_round('<round id>');`
-3. Job missing or inactive: re-apply it from the migration (`supabase db push`
-   from `main`), not by hand. If an urgent hand fix is needed, record the exact
-   SQL in the incident issue and follow up with a migration the same day.
-4. Re-run the overdue query to confirm zero rows, then check the reveal on the
+1. Ask any member of the group to open the round page.
+2. If that fails, resolve the one round (idempotent; refuses to run before
+   `release_at`): `select private.resolve_round('<round id>');`
+3. If the function is missing, the migration is not applied: Mandla runs
+   `supabase db push` from `main`. Never recreate it by hand.
+4. Re-run the query to confirm the row is gone, then check the reveal on the
    live link.
-
-Players are not blocked while cron is down, because opening the round or
-reveal page triggers the on-demand fallback. Cron failure is an incident only
-if the fallback also fails.
 
 **Never** update `rounds.outcome`, `choices` or `quiz_attempts` by hand: that
 changes a game result and cannot be audited.
@@ -206,7 +185,7 @@ Notes:
 | Preview pipeline              | Latest PR has a Vercel preview comment                       | Ready                     |
 | CI                            | Actions tab, latest `main` run                               | `CI passed` green         |
 | Supabase reachable / not paused | Log in with a test account                                 | Login succeeds            |
-| Scheduled resolution          | Queries in §5                                                | Runs every minute, no overdue rounds |
+| Round resolution              | Open a released round, then the query in §5                  | Reveal shows; round not listed |
 | Dependencies                  | Dependabot PRs and the `Dependency audit` job                | No open high/critical     |
 
 ## 9. Incidents
@@ -228,19 +207,20 @@ Notes:
 
 Keep this table current; it is what the team checks before a demo.
 
-| Item                                   | Status (20 Nov 2026)                                                                      |
+| Item                                   | Status (8 Dec 2026)                                                                      |
 | -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | CI on PRs and `main`                   | In place; `CI passed` aggregates all jobs                                                 |
 | Build secret/quiz-answer guard         | In place (`npm run check:dist`, CI build job)                                             |
-| Vercel production                      | Live at https://whosold-seven.vercel.app, auto-deploys `main`. Verified 20 Nov: `/`, `/login`, `/signup`, `/dashboard`, `/groups/<id>` and unknown paths all return 200 on hard refresh (SPA rewrite works); Supabase URL and anon key are in the bundle; `check:dist` on the live bundle finds nothing sensitive |
+| Vercel production                      | Live at https://whosold-seven.vercel.app, auto-deploys `main`. Verified 8 Dec: `/`, `/login`, `/groups/<id>/round` and unknown paths return 200. Verified 20 Nov: `/`, `/login`, `/signup`, `/dashboard`, `/groups/<id>` and unknown paths all return 200 on hard refresh (SPA rewrite works); Supabase URL and anon key are in the bundle; `check:dist` on the live bundle finds nothing sensitive |
 | Vercel previews                        | Built for every PR (Vercel check green on #59). **Known issue:** Deployment Protection is on, so preview URLs redirect (302) to a Vercel login. Testers must be members of the Vercel team, or the owner must create a protection-bypass link |
-| Security headers                       | Added in `vercel.json` (#59); live on production after merge                               |
+| Security headers                       | Live on production (verified 8 Dec: `nosniff`, `X-Frame-Options: DENY`, referrer policy)                               |
 | Live login / full-round smoke test     | Pending: Malebo with test accounts, runbook §6                                             |
 | Branch protection requiring `CI passed` | Needs a repo admin                                                                        |
-| Dependency graph (for Dependency review) | Disabled; the job skips with a warning until an admin enables it                        |
-| Rounds / quiz / resolution database    | Not merged yet (Mandla). Round, reveal and history UIs stay unconnected until it lands     |
-| pg_cron job                            | Waits on the resolution migration; requirements in §4                                      |
-| Reveal UI                              | Built and tested against `docs/contracts/get-reveal.md`; route registered at integration  |
+| Dependency audit                       | Failing on PRs since 7 Dec: critical `cross-spawn` advisories. Fixed by the 7.1.2 lockfile update (#26) |
+| Dependency graph (for Dependency review) | Still disabled (review step skipped in the 7 Dec CI run); needs a repo admin           |
+| Rounds / quiz / resolution database    | Merged (#61). **Not confirmed:** whether the migration is applied to hosted Supabase (Mandla) |
+| Reveal UI                              | Connected to `get_reveal` on `/groups/:groupId/round` (#26); needs the hosted migration    |
+| Rollback drill                         | Pending: needs a member of the Vercel team (§7)                                            |
 
 ## 11. Next increment: release impact (Phase 10)
 
@@ -249,7 +229,7 @@ For the accepted scope (group round history, `docs/PHASE_10_DISCOVERY.md`):
 | Area       | Impact                                                                                                            |
 | ---------- | ----------------------------------------------------------------------------------------------------------------- |
 | Hosting    | None. Static route on the existing Vercel project; no new services, no new env vars                               |
-| Database   | One read-only RPC (`get_history`) in Mandla's migration; no new tables, so no backfill and no extra pg_cron work   |
+| Database   | One read-only RPC (`get_history`) in Mandla's migration; no new tables, so no backfill   |
 | CI         | Existing jobs cover it: unit tests for the adapter, pgTAP for access rules. No new jobs; DB job time grows slightly |
 | Release    | Ship in order: migration merged → `db push` → types regenerated → UI PR registers the route. Rollback = revert UI PR |
 | Cost       | Stays on free tiers                                                                                               |
@@ -257,7 +237,7 @@ For the accepted scope (group round history, `docs/PHASE_10_DISCOVERY.md`):
 
 Release constraints for any future scope:
 
-- Anything that needs a backend runtime other than Supabase RPC + pg_cron
+- Anything that needs a backend runtime other than Supabase RPCs
   (emails, push notifications, scheduled jobs outside Postgres) needs a new
   hosting decision before work starts.
 - Do not create production resources (new Supabase projects, paid plans,

@@ -1,24 +1,24 @@
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderWithProviders } from '../../test/renderWithProviders'
-import RevealPage from './RevealPage'
-import RevealRoute from './RevealRoute'
-import type { RevealOutcome, RevealState, RoundReveal } from './revealTypes'
+import RevealPage, { type RevealState } from './RevealPage'
+import type { RoundOutcome, RoundReveal } from '../round/roundService'
 
 function reveal(
-  outcome: RevealOutcome,
+  outcome: RoundOutcome,
   startingFundCents: number,
   finalFundCents: number,
 ): RoundReveal {
   return {
-    roundId: 'round-1',
     outcome,
     startingFundCents,
     finalFundCents,
-    releasedAt: '2026-11-20T16:00:00.000Z',
+    releaseAt: '2026-11-20T16:00:00.000Z',
     members: [
-      { userId: 'u-1', displayName: 'Alice', result: 'doubled_won' },
-      { userId: 'u-2', displayName: 'Bob', result: 'passed' },
+      { displayName: 'Bob', result: 'passed' },
+      { displayName: 'Alice', result: 'passed' },
+      { displayName: 'Cara', result: 'doubled_and_won' },
+      { displayName: 'Dan', result: 'doubled_and_lost' },
     ],
   }
 }
@@ -28,7 +28,12 @@ function renderReveal(
   extra: Partial<Parameters<typeof RevealPage>[0]> = {},
 ) {
   return renderWithProviders(
-    <RevealPage groupName="The Wednesday crew" state={state} {...extra} />,
+    <RevealPage
+      groupId="group-1"
+      groupName="The Wednesday crew"
+      state={state}
+      {...extra}
+    />,
   )
 }
 
@@ -58,7 +63,7 @@ describe('RevealPage', () => {
     },
   )
 
-  it('shows the named breakdown after release', () => {
+  it('shows the named breakdown: losses, wins, then passes by name', () => {
     renderReveal({
       status: 'revealed',
       reveal: reveal('doubled', 100, 200),
@@ -66,12 +71,16 @@ describe('RevealPage', () => {
 
     const list = screen.getByRole('list', { name: 'Who did what' })
     const items = within(list).getAllByRole('listitem')
-    expect(items[0]).toHaveTextContent('AliceDoubled and won')
-    expect(items[1]).toHaveTextContent('BobPassed')
+    expect(items.map((item) => item.textContent)).toEqual([
+      'DanDoubled and lost',
+      'CaraDoubled and won',
+      'AlicePassed',
+      'BobPassed',
+    ])
   })
 
   it('always states that funds are virtual', () => {
-    renderReveal({ status: 'loading' })
+    renderReveal({ status: 'revealed', reveal: reveal('lost', 100, 0) })
     expect(screen.getByText(/Virtual funds — this is a game/)).toBeVisible()
   })
 
@@ -117,29 +126,5 @@ describe('RevealPage', () => {
       vi.advanceTimersByTime(5000)
     })
     expect(onReleaseDue).toHaveBeenCalledTimes(1)
-  })
-
-  it('shows a readable error with retry', () => {
-    const onRetry = vi.fn()
-    renderReveal(
-      { status: 'error', message: 'You are not a member of this group.' },
-      { onRetry },
-    )
-
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'You are not a member of this group.',
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(onRetry).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('RevealRoute', () => {
-  it('serves no results until get_reveal is connected', () => {
-    renderWithProviders(<RevealRoute />)
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'The reveal is not connected yet.',
-    )
-    expect(screen.queryByRole('list')).not.toBeInTheDocument()
   })
 })

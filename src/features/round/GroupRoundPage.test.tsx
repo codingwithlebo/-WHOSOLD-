@@ -59,4 +59,53 @@ describe('GroupRoundPage', () => {
     expect(await screen.findByText('Choice submitted')).toBeInTheDocument()
     expect(roundService.getGroupRound).toHaveBeenCalledTimes(2)
   })
+
+  function renderPage() {
+    return renderWithProviders(
+      <Routes>
+        <Route element={<GroupRoundPage />} path="/groups/:groupId/round" />
+      </Routes>,
+      { route: '/groups/group-1/round' },
+    )
+  }
+
+  it('shows the release countdown, and asks for no results, once choices close', async () => {
+    const now = Date.now()
+    roundService.getGroupRound.mockReset().mockResolvedValue({
+      ...makeRound('pass'),
+      status: 'closed',
+      closesAt: new Date(now - 60_000).toISOString(),
+    })
+    renderPage()
+
+    expect(await screen.findByRole('timer')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Release day — Crew' }),
+    ).toBeInTheDocument()
+    expect(roundService.getReveal).not.toHaveBeenCalled()
+  })
+
+  it('shows the reveal for a resolved round', async () => {
+    roundService.getGroupRound
+      .mockReset()
+      .mockResolvedValue({ ...makeRound('double'), status: 'resolved' })
+    roundService.getReveal.mockResolvedValue({
+      outcome: 'doubled',
+      startingFundCents: 5000,
+      finalFundCents: 10_000,
+      releaseAt: '2026-11-20T16:00:00.000Z',
+      members: [{ displayName: 'Alice', result: 'doubled_and_won' }],
+    })
+    renderPage()
+
+    expect(
+      await screen.findByRole('heading', { name: 'Grown' }),
+    ).toBeInTheDocument()
+    expect(roundService.getReveal).toHaveBeenCalledWith('round-1')
+    expect(screen.getByText('Doubled and won')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to group' })).toHaveAttribute(
+      'href',
+      '/groups/group-1',
+    )
+  })
 })
