@@ -1,27 +1,31 @@
 import { useEffect, useState } from 'react'
-import { Button, ButtonLink } from '../../components/ui/Button'
+import { ButtonLink } from '../../components/ui/Button'
 import Card from '../../components/ui/Card'
 import { formatRand } from '../../lib/money'
-import { formatSastDateTime } from '../round/roundTime'
-import { formatTimeUntil } from './revealService'
 import type {
-  MemberResult,
-  RevealOutcome,
-  RevealState,
+  MemberRoundResult,
+  RoundOutcome,
   RoundReveal,
-} from './revealTypes'
+} from '../round/roundService'
+import { formatSastDateTime } from '../round/roundTime'
+import { formatTimeUntil } from './revealTime'
+
+export type RevealState =
+  /** The choice window is closed but not released. No outcome data is held. */
+  | { status: 'waiting'; releaseAt: string }
+  | { status: 'revealed'; reveal: RoundReveal }
 
 interface RevealPageProps {
-  groupName: string | null
+  groupId: string
+  groupName: string
   state: RevealState
-  onRetry?: () => void
   /** Called once the countdown reaches release time, so the caller can refetch. */
   onReleaseDue?: () => void
   /** Injectable clock for tests. */
   now?: () => number
 }
 
-const outcomeCopy: Record<RevealOutcome, { label: string; line: string }> = {
+const outcomeCopy: Record<RoundOutcome, { label: string; line: string }> = {
   intact: {
     label: 'Intact',
     line: 'Everyone passed. The fund stays exactly as it was.',
@@ -36,10 +40,16 @@ const outcomeCopy: Record<RevealOutcome, { label: string; line: string }> = {
   },
 }
 
-const resultLabels: Record<MemberResult, string> = {
+const resultLabels: Record<MemberRoundResult, string> = {
   passed: 'Passed',
-  doubled_won: 'Doubled and won',
-  doubled_lost: 'Doubled and lost',
+  doubled_and_won: 'Doubled and won',
+  doubled_and_lost: 'Doubled and lost',
+}
+
+const resultOrder: Record<MemberRoundResult, number> = {
+  doubled_and_lost: 0,
+  doubled_and_won: 1,
+  passed: 2,
 }
 
 function Countdown({
@@ -71,12 +81,16 @@ function Countdown({
 
   return (
     <Card className="mt-6 p-6">
-      <p className="text-on-surface-muted">Results are released on</p>
+      <p className="text-on-surface-muted" role="status">
+        The choice window is closed. Members who did not respond are treated as
+        Pass.
+      </p>
+      <p className="mt-4 text-on-surface-muted">Results are released on</p>
       <p className="mt-1 text-lg font-bold">
         <time dateTime={releaseAt}>{formatSastDateTime(releaseAt)}</time> SAST
       </p>
       <p
-        aria-live="polite"
+        aria-live="off"
         className="mt-4 text-3xl font-bold tabular-nums"
         role="timer"
       >
@@ -92,6 +106,11 @@ function Countdown({
 
 function Revealed({ reveal }: { reveal: RoundReveal }) {
   const copy = outcomeCopy[reveal.outcome]
+  const members = [...reveal.members].sort(
+    (a, b) =>
+      resultOrder[a.result] - resultOrder[b.result] ||
+      a.displayName.localeCompare(b.displayName),
+  )
 
   return (
     <div className="reveal-in mt-6 grid gap-4">
@@ -119,13 +138,16 @@ function Revealed({ reveal }: { reveal: RoundReveal }) {
             </dd>
           </div>
         </dl>
+        <p className="mt-4 text-sm text-on-surface-muted">
+          Released {formatSastDateTime(reveal.releaseAt)} SAST.
+        </p>
       </Card>
 
       <Card className="p-6">
         <h2 className="text-lg font-bold" id="breakdown-heading">
           Who did what
         </h2>
-        {reveal.members.length === 0 ? (
+        {members.length === 0 ? (
           <p className="mt-3 text-on-surface-muted">
             No members were in this round.
           </p>
@@ -134,10 +156,10 @@ function Revealed({ reveal }: { reveal: RoundReveal }) {
             aria-labelledby="breakdown-heading"
             className="mt-3 grid list-none gap-2 p-0"
           >
-            {reveal.members.map((member) => (
+            {members.map((member, index) => (
               <li
                 className="flex items-center justify-between gap-3 rounded-lg border border-white/10 px-4 py-3"
-                key={member.userId}
+                key={`${member.displayName}-${index}`}
               >
                 <span className="font-semibold">{member.displayName}</span>
                 <span className="text-sm">{resultLabels[member.result]}</span>
@@ -154,58 +176,33 @@ function Revealed({ reveal }: { reveal: RoundReveal }) {
 }
 
 export default function RevealPage({
+  groupId,
   groupName,
   state,
-  onRetry,
   onReleaseDue,
   now = Date.now,
 }: RevealPageProps) {
-  const heading = groupName ? `Release day — ${groupName}` : 'Release day'
-
   return (
     <section
       aria-labelledby="reveal-heading"
       className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6"
     >
-      <ButtonLink className="mb-6" to="/dashboard" variant="ghost">
-        Back to dashboard
+      <ButtonLink
+        className="mb-6"
+        to={`/groups/${encodeURIComponent(groupId)}`}
+        variant="ghost"
+      >
+        Back to group
       </ButtonLink>
       <header>
         <p className="eyebrow">YOUR CREW</p>
         <h1 className="dashboard-title" id="reveal-heading">
-          {heading}
+          Release day — {groupName}
         </h1>
         <p className="mt-2 text-on-surface-muted">
           Virtual funds — this is a game. No real money is involved.
         </p>
       </header>
-
-      {state.status === 'loading' ? (
-        <p className="mt-6 text-on-surface-muted" role="status">
-          Loading results…
-        </p>
-      ) : null}
-
-      {state.status === 'unavailable' ? (
-        <Card className="mt-6 p-6">
-          <p className="text-on-surface-muted" role="status">
-            The reveal is not connected yet. No results have been loaded.
-          </p>
-        </Card>
-      ) : null}
-
-      {state.status === 'error' ? (
-        <div className="mt-6">
-          <p className="form-error" role="alert">
-            {state.message}
-          </p>
-          {onRetry ? (
-            <Button className="mt-3" onClick={onRetry} variant="secondary">
-              Try again
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
 
       {state.status === 'waiting' ? (
         <Countdown
@@ -213,9 +210,9 @@ export default function RevealPage({
           onReleaseDue={onReleaseDue}
           releaseAt={state.releaseAt}
         />
-      ) : null}
-
-      {state.status === 'revealed' ? <Revealed reveal={state.reveal} /> : null}
+      ) : (
+        <Revealed reveal={state.reveal} />
+      )}
     </section>
   )
 }
